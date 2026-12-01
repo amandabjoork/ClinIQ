@@ -17,12 +17,16 @@ pip install -r requirements.txt
 uvicorn main:app --port 8000
 ```
 
+
+
 Kolla att den lever: http://localhost:8000/health ska visa `{"ok":true}`.
 Starta sedan webbappen som vanligt (`npm run dev`) – ingen mer konfiguration behövs.
 
 ### Alternativ: Docker
 
 ```bash
+
+
 cd server
 docker compose --profile solver up -d --build
 ```
