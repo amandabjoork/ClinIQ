@@ -170,6 +170,48 @@ def test_impossible_demand_gives_warnings_not_crash():
     assert any(r["shift"] == SAKNAS and r["date"] == "2026-10-27" for r in result["schedule"])
 
 
+def test_room_capacity_is_respected_and_reported():
+    p = copy.deepcopy(SAMPLE)
+    req = next(r for r in p["requirements"] if js_wd(r["date"]) not in (0, 6))
+    req["requiredShifts"] = {MOTT: 4}
+    p["requirements"] = [req]
+    p["leaves"] = []
+    p["config"]["ownerMeeting"]["isActive"] = False
+    p["config"]["recurringTasks"] = []
+    p["config"]["deviations"] = []
+    p["config"]["base"]["roomCount"] = 1
+    p["config"]["roomRequiredShifts"] = [MOTT]
+
+    result = solve(p)
+    for period in ("FM", "EM"):
+        in_rooms = [r for r in result["schedule"] if r["period"] == period and r["shift"] == MOTT]
+        assert len(in_rooms) <= 1, f"Överbokat rum under {period}: {in_rooms}"
+    assert any("Rum saknas" in warning["message"] for warning in result["warnings"])
+
+
+def test_recurring_task_uses_configured_shift_not_its_name():
+    p = copy.deepcopy(SAMPLE)
+    req = next(r for r in p["requirements"] if js_wd(r["date"]) not in (0, 6))
+    day_names = ["Söndag", "Måndag", "Tisdag", "Onsdag", "Torsdag", "Fredag", "Lördag"]
+    day_name = day_names[js_wd(req["date"])]
+    doc = next(d for d in p["doctors"] if BVC in d["competence"])
+    p["requirements"] = [req]
+    p["leaves"] = []
+    p["config"]["ownerMeeting"]["isActive"] = False
+    p["config"]["deviations"] = []
+    p["config"]["recurringTasks"] = [{
+        "name": "Community clinic",
+        "shift": BVC,
+        "days": [day_name],
+        "assignedDoctorId": doc["id"],
+        "backup1DoctorId": "UNASSIGNED",
+        "backup2DoctorId": "UNASSIGNED",
+    }]
+
+    result = solve(p)
+    assert any(row["shift"] == BVC and row["taskName"] == "Community clinic" for row in result["schedule"])
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

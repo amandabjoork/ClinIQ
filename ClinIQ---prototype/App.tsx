@@ -5,7 +5,7 @@ import { generateSchedule, validateLeaveRequest } from './schedulingLogic';
 import { generateScheduleWithSolver } from './solverClient';
 import { api, configToServer, requirementSignature, scheduleSignatures, syncSchedule } from './api';
 import { useDebouncedEffect, createQueue } from './persistence';
-import { GenerationResult, Doctor, LeaveRequest, ScheduleAssignment, ShiftType, DoctorRole, DailyRequirement, User, UserRole, ScheduleWarning, Period, ShiftColorConfig, StaffingConfig, RecurringTask, StaffingBaseCounts, StaffingDeviation, WorkDayConfig } from './types';
+import { GenerationResult, Clinic, Doctor, LeaveRequest, ScheduleAssignment, ShiftType, DoctorRole, DailyRequirement, User, UserRole, ScheduleWarning, Period, ShiftColorConfig, StaffingConfig, RecurringTask, StaffingBaseCounts, StaffingDeviation, WorkDayConfig } from './types';
 import { Button } from './components/Button';
 import { Card } from './components/Card';
 import { LeaveRequestForm } from './components/LeaveRequestForm';
@@ -249,18 +249,51 @@ interface TaskAssignmentRowProps {
   task: RecurringTask;
   doctors: Doctor[];
   onUpdate: (updated: RecurringTask) => void;
+  onDelete: () => void;
 }
 
 const TaskAssignmentRow: React.FC<TaskAssignmentRowProps> = ({ 
   task, 
   doctors, 
-  onUpdate 
+  onUpdate,
+  onDelete,
 }) => {
+  const weekdays = ['Måndag', 'Tisdag', 'Onsdag', 'Torsdag', 'Fredag', 'Lördag', 'Söndag'];
   return (
     <tr className="border-b border-slate-100 hover:bg-slate-50 last:border-0">
       <td className="p-4 align-top">
-        <div className="font-extrabold text-slate-800">{task.name}</div>
-        <div className="flex flex-wrap gap-1 mt-1">{task.days.map(d => <span key={d} className="text-[10px] uppercase font-bold bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-100">{d}</span>)}</div>
+        <input
+          aria-label="Namn på återkommande uppgift"
+          value={task.name}
+          onChange={event => onUpdate({ ...task, name: event.target.value })}
+          className="w-full rounded border border-slate-300 bg-white p-2 font-bold text-slate-800"
+        />
+        <button onClick={onDelete} className="mt-1 text-xs font-bold text-red-600 hover:underline">Ta bort uppgift</button>
+        <select
+          aria-label="Passtyp för återkommande uppgift"
+          value={task.shift}
+          onChange={event => onUpdate({ ...task, shift: event.target.value as ShiftType })}
+          className="mt-2 w-full rounded border border-slate-300 bg-white p-2 text-sm font-bold"
+        >
+          {([ShiftType.MOTTAGNING, ShiftType.ADMIN, ShiftType.BVC, ShiftType.SABO, ShiftType.OM] as ShiftType[]).map(shift =>
+            <option key={shift} value={shift}>{shift}</option>
+          )}
+        </select>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {weekdays.map(day => (
+            <label key={day} className="flex items-center gap-1 text-xs font-bold text-slate-600">
+              <input
+                type="checkbox"
+                checked={task.days.includes(day)}
+                onChange={event => onUpdate({
+                  ...task,
+                  days: event.target.checked ? [...task.days, day] : task.days.filter(value => value !== day),
+                })}
+              />
+              {day.slice(0, 2)}
+            </label>
+          ))}
+        </div>
         {task.notes && <div className="text-xs text-slate-500 italic mt-1">{task.notes}</div>}
       </td>
       <td className="p-4 align-top">
@@ -771,6 +804,8 @@ const App = () => {
   // State
   const [isAppAuthenticated, setIsAppAuthenticated] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [clinics, setClinics] = useState<Clinic[]>([]);
+  const [selectedClinicId, setSelectedClinicId] = useState(() => localStorage.getItem('cliniq-clinic-id') ?? '');
   const [view, setView] = useState<'admin' | 'doctor-schedule' | 'doctor-dashboard' | 'schedule' | 'admin-leaves' | 'admin-doctors'>('admin');
   const [scheduleViewMode, setScheduleViewMode] = useState<'WEEK' | 'DAY'>('DAY'); 
   const [currentDayIndex, setCurrentDayIndex] = useState(0); 
@@ -821,12 +856,22 @@ const App = () => {
     });
   };
 
-  const loadFromDatabase = async () => {
+  const loadFromDatabase = async (requestedClinicId = selectedClinicId) => {
     setLoadState('loading');
     setLoadError('');
     try {
+      const availableClinics = await api.fetchClinics();
+      if (!availableClinics.length) throw new Error('Ingen vårdcentral finns ännu. Skapa en vårdcentral först.');
+      const activeClinic = availableClinics.find(c => c.id === requestedClinicId) ?? availableClinics[0];
+      setClinics(availableClinics);
+      setSelectedClinicId(activeClinic.id);
+      localStorage.setItem('cliniq-clinic-id', activeClinic.id);
       const [dbDoctors, dbLeaves, dbReqs, dbConfig, dbSchedule] = await Promise.all([
-        api.fetchDoctors(), api.fetchLeaves(), api.fetchRequirements(), api.fetchStaffingConfig(), api.fetchSchedule(),
+        api.fetchDoctors(activeClinic.id),
+        api.fetchLeaves(activeClinic.id),
+        api.fetchRequirements(activeClinic.id),
+        api.fetchStaffingConfig(activeClinic.id),
+        api.fetchSchedule(activeClinic.id),
       ]);
 
       // Dagskrav: det som sparats i databasen gäller, saknade dagar fylls med standardkrav (och sparas sedan automatiskt).
@@ -840,7 +885,18 @@ const App = () => {
       const validIds = new Set(dbDoctors.map(d => d.id));
       const freshConfig: StaffingConfig = {
         ...MOCK_STAFFING_CONFIG,
-        recurringTasks: MOCK_STAFFING_CONFIG.recurringTasks.map(t => ({ ...t, assignedDoctorId: 'UNASSIGNED', backup1DoctorId: 'UNASSIGNED', backup2DoctorId: 'UNASSIGNED' })),
+        base: { ...MOCK_STAFFING_CONFIG.base },
+        roomRequiredShifts: [...MOCK_STAFFING_CONFIG.roomRequiredShifts],
+        ownerMeeting: {
+          ...MOCK_STAFFING_CONFIG.ownerMeeting,
+          isActive: false,
+          name: 'Återkommande möte',
+          requiredCount: 0,
+          months: [],
+          notes: '',
+        },
+        recurringTasks: [],
+        deviations: [],
       };
       const config = dbConfig ?? freshConfig;
       lastConfig.current = dbConfig ? JSON.stringify(configToServer(dbConfig, validIds)) : '';
@@ -861,6 +917,24 @@ const App = () => {
     }
   };
 
+  const handleCreateClinic = async () => {
+    const name = window.prompt('Namn på den nya vårdcentralen:')?.trim();
+    if (!name) return;
+    try {
+      const clinic = await api.createClinic(name);
+      setCurrentUser(null);
+      await loadFromDatabase(clinic.id);
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handleSelectClinic = async (clinicId: string) => {
+    if (clinicId === selectedClinicId) return;
+    setCurrentUser(null);
+    await loadFromDatabase(clinicId);
+  };
+
   const startDemoMode = () => {
     const reqs = generateRequirements(startDate);
     setDemoMode(true);
@@ -869,6 +943,8 @@ const App = () => {
     setStaffingConfig(MOCK_STAFFING_CONFIG);
     setLeaves(buildDemoLeaves(startDate));
     setSchedule([]);
+    setClinics([{ id: 'demo-clinic', name: 'Demovårdcentral' }]);
+    setSelectedClinicId('demo-clinic');
     setSelectedLeaveDate(reqs[0]?.date ?? '');
     setLoadState('ready');
   };
@@ -885,25 +961,25 @@ const App = () => {
       const payload = configToServer(staffingConfig, new Set(doctors.map(d => d.id)));
       const serialized = JSON.stringify(payload);
       if (serialized === lastConfig.current) return;
-      await api.saveStaffingConfig(payload);
+      await api.saveStaffingConfig(selectedClinicId, payload);
       lastConfig.current = serialized;
     });
-  }, [staffingConfig, doctors], 800, persistEnabled);
+  }, [staffingConfig, doctors, selectedClinicId], 800, persistEnabled);
 
   useDebouncedEffect(() => {
     queueSave(async () => {
       const changed = requirements.filter(r => lastRequirements.current.get(r.date) !== requirementSignature(r));
       if (!changed.length) return;
-      await api.saveRequirements(changed);
+      await api.saveRequirements(selectedClinicId, changed);
       changed.forEach(r => lastRequirements.current.set(r.date, requirementSignature(r)));
     });
-  }, [requirements], 600, persistEnabled);
+  }, [requirements, selectedClinicId], 600, persistEnabled);
 
   useDebouncedEffect(() => {
     queueSave(async () => {
-      lastSchedule.current = await syncSchedule(schedule, lastSchedule.current);
+      lastSchedule.current = await syncSchedule(selectedClinicId, schedule, lastSchedule.current);
     });
-  }, [schedule], 700, persistEnabled);
+  }, [schedule, selectedClinicId], 700, persistEnabled);
 
   // Stats
   const stats = useMemo(() => {
@@ -963,19 +1039,19 @@ const App = () => {
     const request: LeaveRequest = { id: Math.random().toString(36), doctorId: docId, date, reason, status: 'PENDING' };
     const validated = validateLeaveRequest(request, doctors, requirements, leaves);
     setLeaves([...leaves, validated]);
-    queueSave(() => api.createLeave(validated));
+    queueSave(() => api.createLeave(selectedClinicId, validated));
   };
 
   const handleLeaveSubmission = (requests: LeaveRequest[]) => {
     const validatedRequests = requests.map(req => validateLeaveRequest(req, doctors, requirements, leaves));
     setLeaves(prev => [...prev, ...validatedRequests]);
-    validatedRequests.forEach(v => queueSave(() => api.createLeave(v)));
+    validatedRequests.forEach(v => queueSave(() => api.createLeave(selectedClinicId, v)));
     setIsApplyingForLeave(false);
   };
 
   const handleAdminLeaveAction = (requestId: string, action: 'APPROVED' | 'DENIED') => {
       setLeaves(prev => prev.map(l => l.id === requestId ? { ...l, status: action } : l));
-      queueSave(() => api.setLeaveStatus(requestId, action));
+      queueSave(() => api.setLeaveStatus(selectedClinicId, requestId, action));
   };
 
   const handleCellClick = (doctor: Doctor, date: string, period: Period, assignment?: ScheduleAssignment) => {
@@ -989,6 +1065,18 @@ const App = () => {
   const handleManualSave = (type: ShiftType | 'CLEAR', period: Period) => {
     if (!editModalData) return;
     const { d, date, a } = editModalData;
+    if (type !== 'CLEAR' && staffingConfig.roomRequiredShifts.includes(type)) {
+      const deviation = staffingConfig.deviations.find(item => date >= item.startDate && date <= item.endDate);
+      const roomCount = deviation?.counts.roomCount ?? staffingConfig.base.roomCount;
+      const roomsInUse = schedule.filter(item =>
+        !(item.assignedDoctorId === d.id && item.date === date && item.period === period) &&
+        item.date === date && item.period === period && staffingConfig.roomRequiredShifts.includes(item.shift)
+      ).length;
+      if (roomsInUse >= roomCount) {
+        window.alert(`Kan inte lägga till ${type} under ${period} ${date}: alla ${roomCount} rum används redan.`);
+        return;
+      }
+    }
     setSchedule(prev => {
       const filtered = prev.filter(s => !(s.assignedDoctorId === d.id && s.date === date && s.period === period));
       if (type === 'CLEAR') return filtered;
@@ -1002,7 +1090,7 @@ const App = () => {
 
   const handleSaveDoctor = (newDoc: Doctor) => {
     const isNew = !doctors.some(d => d.id === newDoc.id);
-    queueSave(() => (isNew ? api.createDoctor(newDoc) : api.updateDoctor(newDoc)));
+    queueSave(() => (isNew ? api.createDoctor(selectedClinicId, newDoc) : api.updateDoctor(selectedClinicId, newDoc)));
     setDoctors(prev => {
       const exists = prev.find(d => d.id === newDoc.id);
       return exists ? prev.map(d => d.id === newDoc.id ? newDoc : d) : [...prev, newDoc];
@@ -1020,7 +1108,7 @@ const App = () => {
         setStaffingConfig(prev => ({ ...prev, recurringTasks: prev.recurringTasks.map(t => ({
           ...t, assignedDoctorId: clear(t.assignedDoctorId), backup1DoctorId: clear(t.backup1DoctorId), backup2DoctorId: clear(t.backup2DoctorId),
         })) }));
-        queueSave(() => api.deleteDoctor(id));
+        queueSave(() => api.deleteDoctor(selectedClinicId, id));
      }
   };
 
@@ -1050,6 +1138,33 @@ const App = () => {
         }
         return dev;
       })
+    }));
+  };
+
+  const handleAddRecurringTask = () => {
+    const task: RecurringTask = {
+      id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      name: 'Ny återkommande uppgift',
+      shift: ShiftType.MOTTAGNING,
+      days: ['Måndag'],
+      assignedDoctorId: 'UNASSIGNED',
+      backup1DoctorId: 'UNASSIGNED',
+      backup2DoctorId: 'UNASSIGNED',
+    };
+    setStaffingConfig(prev => ({ ...prev, recurringTasks: [...prev.recurringTasks, task] }));
+  };
+
+  const handleAddDeviation = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    setStaffingConfig(prev => ({
+      ...prev,
+      deviations: [...prev.deviations, {
+        id: `deviation_${Date.now()}`,
+        name: 'Ny periodavvikelse',
+        startDate: today,
+        endDate: today,
+        counts: { ...prev.base },
+      }],
     }));
   };
 
@@ -1093,6 +1208,22 @@ const App = () => {
       )}
       <nav className="w-full md:w-64 bg-slate-900 text-slate-200 flex-shrink-0 flex flex-col md:min-h-screen">
         <div className="p-6"><h1 className="text-4xl font-extrabold text-white flex items-center gap-2">ClinIQ</h1></div>
+        {!demoMode && currentUser.role === UserRole.ADMIN && (
+          <div className="px-4 mb-4">
+            <label className="block text-slate-400 font-bold uppercase text-xs mb-1" htmlFor="clinic-picker">Vårdcentral</label>
+            <select
+              id="clinic-picker"
+              value={selectedClinicId}
+              onChange={event => handleSelectClinic(event.target.value)}
+              className="w-full rounded border border-slate-600 bg-slate-800 p-2 font-bold text-white"
+            >
+              {clinics.map(clinic => <option key={clinic.id} value={clinic.id}>{clinic.name}</option>)}
+            </select>
+            <button onClick={handleCreateClinic} className="mt-2 w-full rounded border border-slate-600 px-2 py-2 text-left text-sm font-bold text-slate-200 hover:bg-slate-700">
+              <PlusIcon className="mr-1 inline h-4 w-4" /> Ny vårdcentral
+            </button>
+          </div>
+        )}
         <div className="px-6 mb-4">
           <div className="bg-slate-800 rounded p-4 text-sm font-bold border border-slate-700">
             <p className="text-slate-400 font-bold uppercase text-xs mb-1">Inloggad som:</p>
@@ -1199,6 +1330,34 @@ const App = () => {
                         <NumberStepper label="Min Läkare (efter 16:00)" value={staffingConfig.base.minTotalLate} onChange={(v) => setStaffingConfig(prev => ({...prev, base: {...prev.base, minTotalLate: v}}))} subLabel="Fram till 17:00"/>
                         <NumberStepper label="Min Specialister (efter 16:00)" value={staffingConfig.base.minSpecLate} onChange={(v) => setStaffingConfig(prev => ({...prev, base: {...prev.base, minSpecLate: v}}))} subLabel="Fram till 17:00"/>
                      </div>
+                     <div className="pt-4 border-t border-slate-200 space-y-4">
+                       <NumberStepper
+                         label="Tillgängliga mottagningsrum"
+                         value={staffingConfig.base.roomCount}
+                         onChange={(v) => setStaffingConfig(prev => ({ ...prev, base: { ...prev.base, roomCount: v } }))}
+                         subLabel="Max antal rum som kan användas samtidigt per halvdag"
+                       />
+                       <div>
+                         <p className="text-sm font-extrabold text-slate-700 mb-2">Pass som kräver ett rum</p>
+                         <div className="flex flex-wrap gap-3">
+                           {([ShiftType.MOTTAGNING, ShiftType.BVC, ShiftType.SABO, ShiftType.OM, ShiftType.ADMIN] as ShiftType[]).map(shift => (
+                             <label key={shift} className="flex items-center gap-2 rounded border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
+                               <input
+                                 type="checkbox"
+                                 checked={staffingConfig.roomRequiredShifts.includes(shift)}
+                                 onChange={event => setStaffingConfig(prev => ({
+                                   ...prev,
+                                   roomRequiredShifts: event.target.checked
+                                     ? [...prev.roomRequiredShifts, shift]
+                                     : prev.roomRequiredShifts.filter(item => item !== shift),
+                                 }))}
+                               />
+                               {shift}
+                             </label>
+                           ))}
+                         </div>
+                       </div>
+                     </div>
                   </div>
                 </CollapsibleSection>
 
@@ -1225,11 +1384,21 @@ const App = () => {
                                  recurringTasks: prev.recurringTasks.map(t => t.id === updated.id ? updated : t)
                                }));
                             }} 
+                            onDelete={() => setStaffingConfig(prev => ({
+                              ...prev,
+                              recurringTasks: prev.recurringTasks.filter(item => item.id !== task.id),
+                            }))}
                           />
                         ))}
+                        {staffingConfig.recurringTasks.length === 0 && (
+                          <tr><td colSpan={3} className="p-6 text-center text-sm font-bold text-slate-500">Inga återkommande uppgifter för den här vårdcentralen ännu.</td></tr>
+                        )}
                       </tbody>
                     </table>
                   </div>
+                  <Button onClick={handleAddRecurringTask} variant="secondary" className="mt-3 w-full font-bold">
+                    <PlusIcon className="mr-1 inline h-5 w-5" /> Lägg till återkommande uppgift
+                  </Button>
                 </CollapsibleSection>
 
                 {/* 4. DEVIATIONS - COLLAPSIBLE */}
@@ -1238,17 +1407,23 @@ const App = () => {
                   {staffingConfig.deviations.map(dev => (
                      <Card key={dev.id} title={`${dev.name} (${dev.startDate} - ${dev.endDate})`} className="border-t-4 border-t-amber-500 relative">
                         <div className="absolute top-4 right-4">
-                            <button className="text-red-500 hover:bg-red-50 p-2 rounded"><TrashIcon className="w-5 h-5" /></button>
+                           <button onClick={() => setStaffingConfig(prev => ({ ...prev, deviations: prev.deviations.filter(item => item.id !== dev.id) }))} className="text-red-500 hover:bg-red-50 p-2 rounded" aria-label="Ta bort periodavvikelse"><TrashIcon className="w-5 h-5" /></button>
                         </div>
+                       <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+                         <label className="text-xs font-bold text-slate-600">Namn<input value={dev.name} onChange={event => setStaffingConfig(prev => ({ ...prev, deviations: prev.deviations.map(item => item.id === dev.id ? { ...item, name: event.target.value } : item) }))} className="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-sm" /></label>
+                         <label className="text-xs font-bold text-slate-600">Startdatum<input type="date" value={dev.startDate} onChange={event => setStaffingConfig(prev => ({ ...prev, deviations: prev.deviations.map(item => item.id === dev.id ? { ...item, startDate: event.target.value } : item) }))} className="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-sm" /></label>
+                         <label className="text-xs font-bold text-slate-600">Slutdatum<input type="date" value={dev.endDate} onChange={event => setStaffingConfig(prev => ({ ...prev, deviations: prev.deviations.map(item => item.id === dev.id ? { ...item, endDate: event.target.value } : item) }))} className="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-sm" /></label>
+                       </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                             <NumberStepper label="Max Antal Läkare" value={dev.counts.maxDoctors} onChange={(v) => handleUpdateDeviation(dev.id, 'maxDoctors', v)} subLabel="Avvikelse"/>
                             <NumberStepper label="Min Läkare (Totalt)" value={dev.counts.minTotalDaily} onChange={(v) => handleUpdateDeviation(dev.id, 'minTotalDaily', v)} subLabel="Avvikelse"/>
                              <NumberStepper label="Min Specialister" value={dev.counts.minSpecDaily} onChange={(v) => handleUpdateDeviation(dev.id, 'minSpecDaily', v)} subLabel="Avvikelse"/>
+                            <NumberStepper label="Tillgängliga rum" value={dev.counts.roomCount} onChange={(v) => handleUpdateDeviation(dev.id, 'roomCount', v)} subLabel="Avvikelse"/>
                         </div>
                      </Card>
                   ))}
                   
-                  <button className="w-full py-4 border-2 border-dashed border-slate-300 rounded-xl text-slate-500 font-bold hover:bg-slate-50 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-2">
+                  <button onClick={handleAddDeviation} className="w-full py-4 border-2 border-dashed border-slate-300 rounded-xl text-slate-500 font-bold hover:bg-slate-50 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-2">
                       <PlusIcon className="w-6 h-6" /> Lägg till ny periodavvikelse
                   </button>
                   </div>

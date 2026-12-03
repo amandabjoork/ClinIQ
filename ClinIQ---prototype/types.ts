@@ -17,6 +17,11 @@ export interface User {
   doctorId?: string; // Linked doctor profile if role is DOCTOR
 }
 
+export interface Clinic {
+  id: string;
+  name: string;
+}
+
 export enum ShiftType {
   MOTTAGNING = 'Mottagning',
   JOUR = 'Jour',
@@ -115,6 +120,7 @@ export type ShiftColorConfig = {
 export interface RecurringTask {
   id: string;
   name: string;
+  shift: ShiftType;
   days: string[]; // e.g. ["Tisdag", "Torsdag"]
   assignedDoctorId: string | 'UNASSIGNED';
   backup1DoctorId: string | 'UNASSIGNED' | 'CANCEL';
@@ -142,6 +148,7 @@ export interface StaffingBaseCounts {
   minSpecDaily: number;
   minTotalLate: number; // Until 17:00
   minSpecLate: number;  // Until 17:00
+  roomCount: number;
 }
 
 export interface StaffingDeviation {
@@ -154,6 +161,7 @@ export interface StaffingDeviation {
 
 export interface StaffingConfig {
   base: StaffingBaseCounts;
+  roomRequiredShifts: ShiftType[];
   ownerMeeting: RecurringMeetingConfig; // New dedicated field
   recurringTasks: RecurringTask[];
   deviations: StaffingDeviation[];

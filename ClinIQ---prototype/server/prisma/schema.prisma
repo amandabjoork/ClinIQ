@@ -1,6 +1,6 @@
 // ClinIQ - Prisma schema
 // Modeled directly on the frontend's types.ts so the two stay easy to compare.
-// Run `npx prisma migrate dev --name init` after setting DATABASE_URL to create these tables.
+// Run `npx prisma migrate deploy` after setting DATABASE_URL to create/update these tables.
 
 generator client {
   provider = "prisma-client-js"
@@ -50,17 +50,31 @@ enum LeaveStatus {
 
 // --- CORE MODELS ---
 
+model Clinic {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+
+  doctors        Doctor[]
+  leaveRequests  LeaveRequest[]
+  assignments    ScheduleAssignment[]
+  requirements   DailyRequirement[]
+  staffingConfig StaffingConfig?
+}
+
 model User {
-  id        String    @id @default(cuid())
+  id        String   @id @default(cuid())
   name      String
   role      UserRole
-  doctorId  String?   @unique
-  doctor    Doctor?   @relation(fields: [doctorId], references: [id])
-  createdAt DateTime  @default(now())
+  doctorId  String?  @unique
+  doctor    Doctor?  @relation(fields: [doctorId], references: [id])
+  createdAt DateTime @default(now())
 }
 
 model Doctor {
-  id                      String     @id @default(cuid())
+  id                      String      @id @default(cuid())
+  clinicId                String
+  clinic                  Clinic      @relation(fields: [clinicId], references: [id], onDelete: Cascade)
   name                    String
   role                    DoctorRole
   competence              ShiftType[]
@@ -68,25 +82,29 @@ model Doctor {
   // always read/written as one whole array from the UI, never queried per-day.
   baseSchedule            Json
   fte                     Int
-  accumulatedFatigue      Float      @default(0)
-  daysSinceLastJour       Int        @default(14)
+  accumulatedFatigue      Float       @default(0)
+  daysSinceLastJour       Int         @default(14)
   contractPercentage      Int
   workingHoursDescription String
   defaultEndTime          String
   preferences             String[]
-  createdAt               DateTime   @default(now())
-  updatedAt               DateTime   @updatedAt
+  createdAt               DateTime    @default(now())
+  updatedAt               DateTime    @updatedAt
 
-  user               User?
-  leaveRequests      LeaveRequest[]
-  assignments        ScheduleAssignment[]
-  primaryTasks       RecurringTask[]      @relation("PrimaryDoctor")
-  backup1Tasks       RecurringTask[]      @relation("Backup1Doctor")
-  backup2Tasks       RecurringTask[]      @relation("Backup2Doctor")
+  user          User?
+  leaveRequests LeaveRequest[]
+  assignments   ScheduleAssignment[]
+  primaryTasks  RecurringTask[]      @relation("PrimaryDoctor")
+  backup1Tasks  RecurringTask[]      @relation("Backup1Doctor")
+  backup2Tasks  RecurringTask[]      @relation("Backup2Doctor")
+
+  @@index([clinicId, name])
 }
 
 model LeaveRequest {
   id                    String       @id @default(cuid())
+  clinicId              String
+  clinic                Clinic       @relation(fields: [clinicId], references: [id], onDelete: Cascade)
   doctorId              String
   doctor                Doctor       @relation(fields: [doctorId], references: [id], onDelete: Cascade)
   date                  DateTime     @db.Date
@@ -105,6 +123,8 @@ model LeaveRequest {
 
 model ScheduleAssignment {
   id               String    @id @default(cuid())
+  clinicId         String
+  clinic           Clinic    @relation(fields: [clinicId], references: [id], onDelete: Cascade)
   date             DateTime  @db.Date
   period           Period
   shift            ShiftType
@@ -117,27 +137,34 @@ model ScheduleAssignment {
   taskName         String?
   createdAt        DateTime  @default(now())
 
-  @@index([date])
-  @@index([assignedDoctorId, date])
+  @@index([clinicId, date])
+  @@index([clinicId, assignedDoctorId, date])
 }
 
 model DailyRequirement {
   id             String   @id @default(cuid())
-  date           DateTime @unique @db.Date
+  clinicId       String
+  clinic         Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  date           DateTime @db.Date
   minStaff       Int
   // { [ShiftType]: number }, e.g. { "JOUR": 2, "MOTTAGNING": 6 }
   requiredShifts Json
+
+  @@unique([clinicId, date])
 }
 
-// Singleton row (always fetched by a fixed id) holding the base staffing rules.
 model StaffingConfig {
-  id String @id @default("singleton")
+  id       String @id @default(cuid())
+  clinicId String @unique
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Cascade)
 
-  maxDoctors    Int
-  minTotalDaily Int
-  minSpecDaily  Int
-  minTotalLate  Int
-  minSpecLate   Int
+  maxDoctors         Int
+  minTotalDaily      Int
+  minSpecDaily       Int
+  minTotalLate       Int
+  minSpecLate        Int
+  roomCount          Int
+  roomRequiredShifts ShiftType[]
 
   ownerMeetingIsActive      Boolean
   ownerMeetingName          String
@@ -155,8 +182,9 @@ model StaffingConfig {
 }
 
 model RecurringTask {
-  id    String   @id @default(cuid())
+  id    String    @id @default(cuid())
   name  String
+  shift ShiftType
   days  String[]
   notes String?
 
@@ -187,6 +215,7 @@ model StaffingDeviation {
   minSpecDaily  Int
   minTotalLate  Int
   minSpecLate   Int
+  roomCount     Int
 
   staffingConfigId String
   staffingConfig   StaffingConfig @relation(fields: [staffingConfigId], references: [id], onDelete: Cascade)

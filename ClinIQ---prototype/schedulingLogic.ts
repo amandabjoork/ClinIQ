@@ -159,7 +159,19 @@ export const generateSchedule = (
         return isDoctorWorkingToday(d, req.date, true);
     });
 
-    const assign = (shift: ShiftType, period: Period, candidate: Doctor, reason: string, score: number, isRecurring: boolean = false, taskName?: string) => {
+    const assign = (shift: ShiftType, period: Period, candidate: Doctor, reason: string, score: number, isRecurring: boolean = false, taskName?: string): boolean => {
+      if (config.roomRequiredShifts.includes(shift)) {
+        const roomsInUse = schedule.filter(s =>
+          s.date === req.date && s.period === period && config.roomRequiredShifts.includes(s.shift)
+        ).length;
+        if (roomsInUse >= dailyConfig.roomCount) {
+          const warning = `Rum saknas för ${shift} under ${period}; kapaciteten är ${dailyConfig.roomCount} rum.`;
+          if (!warnings.some(w => w.date === req.date && w.message === warning)) {
+            warnings.push({ date: req.date, type: 'INFO', message: warning });
+          }
+          return false;
+        }
+      }
       schedule.push({
         date: req.date,
         period,
@@ -171,6 +183,7 @@ export const generateSchedule = (
         taskName: taskName
       });
       assignedPeriods.get(candidate.id)?.add(period);
+      return true;
     };
 
     const isAvailable = (docId: string, period: Period) => {
@@ -266,14 +279,9 @@ export const generateSchedule = (
       const appliesToday = task.days.some(d => dayName.includes(d.split(' ')[0]));
       
       if (appliesToday) {
-        let shiftType = ShiftType.ADMIN;
+        const shiftType = task.shift;
         let preferredPeriod: Period = 'FM';
 
-        if (task.name.includes('BVC')) shiftType = ShiftType.BVC;
-        else if (task.name.includes('SÄBO') || task.name.includes('Vallon') || task.name.includes('Attendo')) shiftType = ShiftType.SABO;
-        else if (task.name.includes('OM') || task.name.includes('Ortoped')) shiftType = ShiftType.OM; 
-        else if (task.name.includes('Mottagning')) shiftType = ShiftType.MOTTAGNING;
-        
         let assignedDocId = task.assignedDoctorId !== 'UNASSIGNED' ? task.assignedDoctorId : null;
         let assignmentStatus = 'PRIMARY'; 
 
@@ -296,7 +304,7 @@ export const generateSchedule = (
                 let displayName = task.name;
                 if (task.name.includes("BVC")) displayName = "BVC";
                 if (task.name.includes("OM")) displayName = "OM (Ortoped)";
-                assign(shiftType, preferredPeriod, doc, `Låst uppgift: ${task.name}`, 0, true, displayName);
+                if (!assign(shiftType, preferredPeriod, doc, `Låst uppgift: ${task.name}`, 0, true, displayName)) return;
                 // This slot now counts against today's requirement for its shift type.
                 shiftCounts[shiftType] = (shiftCounts[shiftType] || 0) + 1;
                 scheduledDoctorIds.add(doc.id);
@@ -367,7 +375,7 @@ export const generateSchedule = (
 
         if (!fillShift) return; // Dagens krav är redan uppfyllda för det här passet.
 
-        assign(fillShift, period, doc, explanation, 0);
+        if (!assign(fillShift, period, doc, explanation, 0)) return;
         shiftCounts[fillShift] = (shiftCounts[fillShift] || 0) + 1;
         scheduledDoctorIds.add(doc.id);
       });

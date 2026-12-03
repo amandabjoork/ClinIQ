@@ -21,20 +21,15 @@ function name(i: number) {
 }
 
 async function main() {
-  console.log('Rensar gammal data...');
-  await prisma.scheduleAssignment.deleteMany();
-  await prisma.leaveRequest.deleteMany();
-  await prisma.recurringTask.deleteMany();
-  await prisma.staffingDeviation.deleteMany();
-  await prisma.staffingConfig.deleteMany();
-  await prisma.dailyRequirement.deleteMany();
-  await prisma.user.deleteMany();
-  await prisma.doctor.deleteMany();
+  console.log('Återställer endast demovårdcentralen...');
+  await prisma.clinic.deleteMany({ where: { id: 'cliniq-default' } });
+  const clinic = await prisma.clinic.create({ data: { id: 'cliniq-default', name: 'Vårdcentral 1' } });
 
   console.log('Skapar läkare...');
 
   const sven = await prisma.doctor.create({
     data: {
+      clinicId: clinic.id,
       name: 'Sven Svensson', role: 'SPECIALIST',
       competence: ['MOTTAGNING', 'JOUR', 'SABO', 'MEETING'],
       baseSchedule: STANDARD_SCHEDULE, fte: 100, contractPercentage: 100,
@@ -45,6 +40,7 @@ async function main() {
 
   const fredrik = await prisma.doctor.create({
     data: {
+      clinicId: clinic.id,
       name: 'Fredrik Eriksson', role: 'SPECIALIST',
       competence: ['MOTTAGNING', 'BVC', 'MEETING'],
       baseSchedule: STANDARD_SCHEDULE, fte: 100, contractPercentage: 100,
@@ -60,6 +56,7 @@ async function main() {
     if (i === 1) schedule[4].end = '12:00'; // en läkare som slutar tidigt på fredagar
     const doc = await prisma.doctor.create({
       data: {
+        clinicId: clinic.id,
         name: name(i), role: 'SPECIALIST',
         competence: ['MOTTAGNING', 'JOUR', 'ADMIN', 'BVC', 'SABO', 'MEETING'],
         baseSchedule: schedule, fte: 100, contractPercentage: 100,
@@ -75,6 +72,7 @@ async function main() {
   for (let i = 0; i < 4; i++) {
     const doc = await prisma.doctor.create({
       data: {
+        clinicId: clinic.id,
         name: name(i + 7), role: 'ST',
         competence: ['MOTTAGNING', 'JOUR', 'STUDIES', 'BVC'],
         baseSchedule: JSON.parse(JSON.stringify(STANDARD_SCHEDULE)),
@@ -91,6 +89,7 @@ async function main() {
   for (let i = 0; i < 2; i++) {
     const doc = await prisma.doctor.create({
       data: {
+        clinicId: clinic.id,
         name: name(i + 11), role: 'AT',
         competence: ['MOTTAGNING', 'STUDIES', 'ADMIN'],
         baseSchedule: JSON.parse(JSON.stringify(STANDARD_SCHEDULE)),
@@ -103,15 +102,12 @@ async function main() {
     ats.push(doc);
   }
 
-  console.log('Skapar användarkonton...');
-  await prisma.user.create({ data: { name: 'Anna Svensson', role: 'ADMIN' } });
-  await prisma.user.create({ data: { name: specialists[2].name, role: 'DOCTOR', doctorId: specialists[2].id } });
-
   console.log('Skapar bemanningskonfiguration...');
   const config = await prisma.staffingConfig.create({
     data: {
-      id: 'singleton',
+      clinicId: clinic.id,
       maxDoctors: 12, minTotalDaily: 6, minSpecDaily: 3, minTotalLate: 2, minSpecLate: 1,
+      roomCount: 12, roomRequiredShifts: ['MOTTAGNING', 'BVC', 'SABO', 'OM'],
       ownerMeetingIsActive: true, ownerMeetingName: 'Ägarmöte',
       ownerMeetingRequiredRole: 'SPECIALIST', ownerMeetingRequiredCount: 6,
       ownerMeetingMonths: [0, 2, 4, 8, 10], ownerMeetingDayOfWeek: 1,
@@ -122,13 +118,13 @@ async function main() {
 
   await prisma.recurringTask.createMany({
     data: [
-      { name: 'BVC Mottagning (Tis)', days: ['Tisdag'], assignedDoctorId: fredrik.id, backup1DoctorId: specialists[1].id, staffingConfigId: config.id },
-      { name: 'BVC Mottagning (Tor)', days: ['Torsdag'], assignedDoctorId: specialists[2].id, backup1DoctorId: specialists[1].id, staffingConfigId: config.id },
-      { name: 'Vallon (SÄBO) Tis', days: ['Tisdag'], staffingConfigId: config.id },
-      { name: 'Vallon (SÄBO) Tor', days: ['Torsdag'], assignedDoctorId: specialists[3].id, staffingConfigId: config.id },
-      { name: 'Attendo (SÄBO)', days: ['Onsdag'], assignedDoctorId: sven.id, backup1DoctorId: specialists[0].id, backup2Cancel: true, staffingConfigId: config.id },
-      { name: 'Murén Rond (SÄBO)', days: ['Onsdag'], assignedDoctorId: specialists[1].id, notes: 'Rondtid, får ej flyttas.', staffingConfigId: config.id },
-      { name: 'OM (Ortopedmottagning)', days: ['Torsdag'], assignedDoctorId: specialists[0].id, notes: 'Endast Torsdag FM', staffingConfigId: config.id },
+      { name: 'BVC Mottagning (Tis)', shift: 'BVC', days: ['Tisdag'], assignedDoctorId: fredrik.id, backup1DoctorId: specialists[1].id, staffingConfigId: config.id },
+      { name: 'BVC Mottagning (Tor)', shift: 'BVC', days: ['Torsdag'], assignedDoctorId: specialists[2].id, backup1DoctorId: specialists[1].id, staffingConfigId: config.id },
+      { name: 'Vallon (SÄBO) Tis', shift: 'SABO', days: ['Tisdag'], staffingConfigId: config.id },
+      { name: 'Vallon (SÄBO) Tor', shift: 'SABO', days: ['Torsdag'], assignedDoctorId: specialists[3].id, staffingConfigId: config.id },
+      { name: 'Attendo (SÄBO)', shift: 'SABO', days: ['Onsdag'], assignedDoctorId: sven.id, backup1DoctorId: specialists[0].id, backup2Cancel: true, staffingConfigId: config.id },
+      { name: 'Murén Rond (SÄBO)', shift: 'SABO', days: ['Onsdag'], assignedDoctorId: specialists[1].id, notes: 'Rondtid, får ej flyttas.', staffingConfigId: config.id },
+      { name: 'OM (Ortopedmottagning)', shift: 'OM', days: ['Torsdag'], assignedDoctorId: specialists[0].id, notes: 'Endast Torsdag FM', staffingConfigId: config.id },
     ],
   });
 
@@ -136,6 +132,7 @@ async function main() {
     data: {
       name: 'Julveckan', startDate: new Date('2026-12-21'), endDate: new Date('2026-12-27'),
       maxDoctors: 6, minTotalDaily: 3, minSpecDaily: 1, minTotalLate: 1, minSpecLate: 0,
+      roomCount: 6,
       staffingConfigId: config.id,
     },
   });

@@ -155,8 +155,10 @@ export const MOCK_STAFFING_CONFIG: StaffingConfig = {
     minTotalDaily: 6,
     minSpecDaily: 3,
     minTotalLate: 2,
-    minSpecLate: 1
+    minSpecLate: 1,
+    roomCount: 12,
   },
+  roomRequiredShifts: [ShiftType.MOTTAGNING, ShiftType.BVC, ShiftType.SABO, ShiftType.OM],
   // --- OWNER MEETING CONFIGURATION ---
   ownerMeeting: {
       isActive: true,
@@ -175,6 +177,7 @@ export const MOCK_STAFFING_CONFIG: StaffingConfig = {
     {
       id: 'bvc_tues',
       name: 'BVC Mottagning (Tis)',
+      shift: ShiftType.BVC,
       days: ['Tisdag'],
       assignedDoctorId: 'doc_franzi',
       backup1DoctorId: 'spec_2',
@@ -183,6 +186,7 @@ export const MOCK_STAFFING_CONFIG: StaffingConfig = {
     {
         id: 'bvc_thurs',
         name: 'BVC Mottagning (Tor)',
+        shift: ShiftType.BVC,
         days: ['Torsdag'],
         assignedDoctorId: 'spec_3', // Different doctor
         backup1DoctorId: 'spec_2',
@@ -191,6 +195,7 @@ export const MOCK_STAFFING_CONFIG: StaffingConfig = {
     {
       id: 'sabo_vallon_tues',
       name: 'Vallon (SÄBO) Tis',
+      shift: ShiftType.SABO,
       days: ['Tisdag'],
       assignedDoctorId: 'UNASSIGNED',
       backup1DoctorId: 'UNASSIGNED',
@@ -199,6 +204,7 @@ export const MOCK_STAFFING_CONFIG: StaffingConfig = {
     {
       id: 'sabo_vallon_thurs',
       name: 'Vallon (SÄBO) Tor',
+      shift: ShiftType.SABO,
       days: ['Torsdag'],
       assignedDoctorId: 'spec_4',
       backup1DoctorId: 'UNASSIGNED',
@@ -207,6 +213,7 @@ export const MOCK_STAFFING_CONFIG: StaffingConfig = {
     {
       id: 'sabo_attendo',
       name: 'Attendo (SÄBO)',
+      shift: ShiftType.SABO,
       days: ['Onsdag'],
       assignedDoctorId: 'doc_sven',
       backup1DoctorId: 'spec_1',
@@ -215,6 +222,7 @@ export const MOCK_STAFFING_CONFIG: StaffingConfig = {
     {
       id: 'muren_sabo',
       name: 'Murén Rond (SÄBO)',
+      shift: ShiftType.SABO,
       days: ['Onsdag'],
       assignedDoctorId: 'spec_2',
       backup1DoctorId: 'UNASSIGNED',
@@ -224,6 +232,7 @@ export const MOCK_STAFFING_CONFIG: StaffingConfig = {
     {
         id: 'ortoped_mott',
         name: 'OM (Ortopedmottagning)',
+        shift: ShiftType.OM,
         days: ['Torsdag'],
         assignedDoctorId: 'spec_1',
         backup1DoctorId: 'UNASSIGNED',
@@ -242,7 +251,8 @@ export const MOCK_STAFFING_CONFIG: StaffingConfig = {
         minTotalDaily: 3,
         minSpecDaily: 1,
         minTotalLate: 1,
-        minSpecLate: 0
+        minSpecLate: 0,
+        roomCount: 6,
       }
     }
   ]

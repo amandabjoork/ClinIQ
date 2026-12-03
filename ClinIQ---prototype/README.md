@@ -1,6 +1,7 @@
 # ClinIQ
 
-Schemaläggare för vårdcentral. Tre delar som körs tillsammans:
+Schemaläggare för flera vårdcentraler. Varje vårdcentral har egna läkare,
+ledigheter, krav, scheman och bemanningsregler:
 
 | Del | Mapp | Startas med | Port |
 |---|---|---|---|
@@ -8,9 +9,14 @@ Schemaläggare för vårdcentral. Tre delar som körs tillsammans:
 | Databas + API | `server/` | se `server/README.md` (Postgres + `npm run dev`) | 4000 |
 | Optimering (OR-Tools) | `solver/` | se `solver/README.md` (`uvicorn main:app --port 8000`) | 8000 |
 
-Starta i ordningen databas -> server -> solver -> webbapp. Utan solver används en enklare
-reservlogik i webbläsaren (med varning); utan server kan appen köras i demoläge (sparar inget).
+Starta i ordningen databas -> server -> solver -> webbapp. Administratören kan välja en
+vårdcentral eller skapa en ny i appen. Rumskapacitet och vilka passtyp som kräver rum
+ingår i optimeringsreglerna. Utan solver används en enklare reservlogik i webbläsaren (med
+varning); utan server kan appen köras i demoläge (sparar inget).
 Adresserna kan ändras med `VITE_API_URL` och `VITE_SOLVER_URL` i `.env.local`.
+
+Schemat optimeras med Google OR-Tools CP-SAT (ett öppet optimeringsbibliotek, inte Gemini).
+Om OR-Tools-tjänsten inte är igång använder webbappen den enklare TypeScript-reservlogiken.
 
 ---
 

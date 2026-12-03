@@ -1,5 +1,5 @@
 import {
-  Doctor, DoctorRole, ShiftType, LeaveRequest, ScheduleAssignment, DailyRequirement,
+  Clinic, Doctor, DoctorRole, ShiftType, LeaveRequest, ScheduleAssignment, DailyRequirement,
   StaffingConfig, RecurringTask, StaffingDeviation, Period,
 } from './types';
 
@@ -152,6 +152,7 @@ const toValidId = (ref: string, valid: Set<string>) => (ref && ref !== 'UNASSIGN
 const taskFromServer = (t: any): RecurringTask => ({
   id: t.id,
   name: t.name,
+  shift: shiftIn(t.shift),
   days: t.days,
   notes: t.notes ?? undefined,
   assignedDoctorId: t.assignedDoctorId ?? 'UNASSIGNED',
@@ -169,6 +170,7 @@ const deviationFromServer = (d: any): StaffingDeviation => ({
     minSpecDaily: d.minSpecDaily,
     minTotalLate: d.minTotalLate,
     minSpecLate: d.minSpecLate,
+    roomCount: d.roomCount,
   },
 });
 export const configFromServer = (c: any): StaffingConfig => ({
@@ -178,7 +180,9 @@ export const configFromServer = (c: any): StaffingConfig => ({
     minSpecDaily: c.minSpecDaily,
     minTotalLate: c.minTotalLate,
     minSpecLate: c.minSpecLate,
+    roomCount: c.roomCount ?? 12,
   },
+  roomRequiredShifts: ((c.roomRequiredShifts as string[] | undefined) ?? ['MOTTAGNING', 'BVC', 'SABO', 'OM']).map(shiftIn),
   ownerMeeting: {
     isActive: c.ownerMeetingIsActive,
     name: c.ownerMeetingName,
@@ -197,6 +201,7 @@ export const configFromServer = (c: any): StaffingConfig => ({
 /** `validDoctorIds`: uppgifter som pekar på en borttagen läkare skickas som "ingen" (annars nekar databasen). */
 export const configToServer = (c: StaffingConfig, validDoctorIds: Set<string>) => ({
   ...c.base,
+  roomRequiredShifts: c.roomRequiredShifts.map(shift => SHIFT_TO_DB[shift]),
   ownerMeetingIsActive: c.ownerMeeting.isActive,
   ownerMeetingName: c.ownerMeeting.name,
   ownerMeetingRequiredRole: ROLE_TO_DB[c.ownerMeeting.requiredRole],
@@ -209,6 +214,7 @@ export const configToServer = (c: StaffingConfig, validDoctorIds: Set<string>) =
   recurringTasks: c.recurringTasks.map(t => ({
     id: t.id,
     name: t.name,
+    shift: SHIFT_TO_DB[t.shift],
     days: t.days,
     notes: t.notes ?? null,
     assignedDoctorId: toValidId(t.assignedDoctorId, validDoctorIds),
@@ -271,61 +277,67 @@ export const requirementSignature = (r: DailyRequirement) =>
 // Anrop
 // ---------------------------------------------------------------------------
 export const api = {
-  async fetchDoctors(): Promise<Doctor[]> {
-    return (await request<any[]>('/doctors')).map(doctorFromServer);
+  async fetchClinics(): Promise<Clinic[]> {
+    return request<Clinic[]>('/clinics');
+  },
+  async createClinic(name: string): Promise<Clinic> {
+    return request<Clinic>('/clinics', { method: 'POST', body: json({ name }) });
+  },
+  async fetchDoctors(clinicId: string): Promise<Doctor[]> {
+    return (await request<any[]>(`/doctors?clinicId=${encodeURIComponent(clinicId)}`)).map(doctorFromServer);
   },
   // Klienten bestämmer id (så inget behöver bytas ut efter sparande).
-  async createDoctor(d: Doctor): Promise<void> {
-    await request('/doctors', { method: 'POST', body: json({ id: d.id, ...doctorToServer(d) }) });
+  async createDoctor(clinicId: string, d: Doctor): Promise<void> {
+    await request('/doctors', { method: 'POST', body: json({ id: d.id, clinicId, ...doctorToServer(d) }) });
   },
-  async updateDoctor(d: Doctor): Promise<void> {
-    await request(`/doctors/${encodeURIComponent(d.id)}`, { method: 'PUT', body: json(doctorToServer(d)) });
+  async updateDoctor(clinicId: string, d: Doctor): Promise<void> {
+    await request(`/doctors/${encodeURIComponent(d.id)}?clinicId=${encodeURIComponent(clinicId)}`, { method: 'PUT', body: json(doctorToServer(d)) });
   },
-  async deleteDoctor(id: string): Promise<void> {
-    await request(`/doctors/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  },
-
-  async fetchLeaves(): Promise<LeaveRequest[]> {
-    return (await request<any[]>('/leave-requests')).map(leaveFromServer);
-  },
-  async createLeave(l: LeaveRequest): Promise<void> {
-    await request('/leave-requests', { method: 'POST', body: json(leaveToServer(l)) });
-  },
-  async setLeaveStatus(id: string, status: LeaveRequest['status']): Promise<void> {
-    await request(`/leave-requests/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: json({ status }) });
+  async deleteDoctor(clinicId: string, id: string): Promise<void> {
+    await request(`/doctors/${encodeURIComponent(id)}?clinicId=${encodeURIComponent(clinicId)}`, { method: 'DELETE' });
   },
 
-  async fetchRequirements(): Promise<DailyRequirement[]> {
-    return (await request<any[]>('/requirements')).map(requirementFromServer);
+  async fetchLeaves(clinicId: string): Promise<LeaveRequest[]> {
+    return (await request<any[]>(`/leave-requests?clinicId=${encodeURIComponent(clinicId)}`)).map(leaveFromServer);
   },
-  async saveRequirements(reqs: DailyRequirement[]): Promise<void> {
+  async createLeave(clinicId: string, l: LeaveRequest): Promise<void> {
+    await request('/leave-requests', { method: 'POST', body: json({ ...leaveToServer(l), clinicId }) });
+  },
+  async setLeaveStatus(clinicId: string, id: string, status: LeaveRequest['status']): Promise<void> {
+    await request(`/leave-requests/${encodeURIComponent(id)}/status?clinicId=${encodeURIComponent(clinicId)}`, { method: 'PATCH', body: json({ status }) });
+  },
+
+  async fetchRequirements(clinicId: string): Promise<DailyRequirement[]> {
+    return (await request<any[]>(`/requirements?clinicId=${encodeURIComponent(clinicId)}`)).map(requirementFromServer);
+  },
+  async saveRequirements(clinicId: string, reqs: DailyRequirement[]): Promise<void> {
     if (!reqs.length) return;
     await request('/requirements/bulk', {
       method: 'POST',
-      body: json(reqs.map(r => ({ date: dayOut(r.date), ...requirementToServer(r) }))),
+      body: json({ clinicId, requirements: reqs.map(r => ({ date: dayOut(r.date), ...requirementToServer(r) })) }),
     });
   },
 
   /** null = ingen konfiguration finns än (databasen är nyss skapad). */
-  async fetchStaffingConfig(): Promise<StaffingConfig | null> {
+  async fetchStaffingConfig(clinicId: string): Promise<StaffingConfig | null> {
     try {
-      return configFromServer(await request<any>('/staffing-config'));
+      return configFromServer(await request<any>(`/staffing-config?clinicId=${encodeURIComponent(clinicId)}`));
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) return null;
       throw e;
     }
   },
-  async saveStaffingConfig(payload: ReturnType<typeof configToServer>): Promise<void> {
-    await request('/staffing-config', { method: 'PUT', body: json(payload) });
+  async saveStaffingConfig(clinicId: string, payload: ReturnType<typeof configToServer>): Promise<void> {
+    await request('/staffing-config', { method: 'PUT', body: json({ ...payload, clinicId }) });
   },
 
-  async fetchSchedule(): Promise<ScheduleAssignment[]> {
-    return (await request<any[]>('/schedule')).map(assignmentFromServer);
+  async fetchSchedule(clinicId: string): Promise<ScheduleAssignment[]> {
+    return (await request<any[]>(`/schedule?clinicId=${encodeURIComponent(clinicId)}`)).map(assignmentFromServer);
   },
-  async replaceScheduleRange(from: string, to: string, rows: ScheduleAssignment[]): Promise<void> {
+  async replaceScheduleRange(clinicId: string, from: string, to: string, rows: ScheduleAssignment[]): Promise<void> {
     await request('/schedule/bulk', {
       method: 'POST',
-      body: json({ from: dayOut(from), to: dayOut(to), assignments: rows.map(assignmentToServer) }),
+      body: json({ clinicId, from: dayOut(from), to: dayOut(to), assignments: rows.map(assignmentToServer) }),
     });
   },
 };
@@ -336,6 +348,7 @@ export const api = {
  * Kastar vid fel - då är `last` oförändrad och nästa försök sparar om samma ändringar.
  */
 export async function syncSchedule(
+  clinicId: string,
   schedule: ScheduleAssignment[],
   last: Map<string, string>
 ): Promise<Map<string, string>> {
@@ -349,9 +362,9 @@ export async function syncSchedule(
   if (changed.length > 5) {
     const from = changed[0], to = changed[changed.length - 1];
     const rows = schedule.filter(a => a.date >= from && a.date <= to);
-    await api.replaceScheduleRange(from, to, rows);
+    await api.replaceScheduleRange(clinicId, from, to, rows);
   } else {
-    for (const d of changed) await api.replaceScheduleRange(d, d, byDate.get(d) ?? []);
+    for (const d of changed) await api.replaceScheduleRange(clinicId, d, d, byDate.get(d) ?? []);
   }
   return current;
 }

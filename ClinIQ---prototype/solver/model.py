@@ -158,6 +158,8 @@ def solve(payload: dict[str, Any]) -> dict[str, Any]:
     D, T = len(docs), len(reqs)
     id_to_idx = {d["id"]: i for i, d in enumerate(docs)}
     base_cfg = config["base"]
+    room_count = max(0, int(base_cfg.get("roomCount", 12)))
+    room_shifts = set(config.get("roomRequiredShifts", (MOTTAGNING, BVC, SABO, OM)))
     meeting_cfg = config.get("ownerMeeting") or {}
     tasks = config.get("recurringTasks", [])
     deviations = config.get("deviations", [])
@@ -220,7 +222,7 @@ def solve(payload: dict[str, Any]) -> dict[str, Any]:
             primary = task.get("assignedDoctorId", "UNASSIGNED")
             if primary == "UNASSIGNED":
                 continue   # ingen är utpekad -> inget att låsa (kvoten fylls av optimeraren)
-            shift = _task_shift_type(task["name"])
+            shift = task.get("shift") or _task_shift_type(task["name"])
             chain = [("PRIMARY", primary),
                      ("BACKUP1", task.get("backup1DoctorId", "UNASSIGNED")),
                      ("BACKUP2", task.get("backup2DoctorId", "UNASSIGNED"))]
@@ -249,6 +251,16 @@ def solve(payload: dict[str, Any]) -> dict[str, Any]:
                                  "taskName": task["name"]})
                 warnings.append({"date": date_strs[t], "type": "INFO",
                                  "message": f"Kunde ej bemanna {task['name']}."})
+
+    for t in range(T):
+        cap = max(0, int(day_counts[t].get("roomCount", room_count)))
+        locked_rooms = sum(count for shift, count in locked_count[t].items() if shift in room_shifts)
+        if locked_rooms > cap:
+            warnings.append({
+                "date": date_strs[t],
+                "type": "CRITICAL",
+                "message": f"Fasta uppgifter kräver {locked_rooms} rum FM, men bara {cap} finns.",
+            })
 
     # ---- Modell (löses i glidande fönster) --------------------------------------
     # Hela perioden i en enda modell blir tung att lösa snabbt. Därför optimeras
@@ -320,6 +332,17 @@ def solve(payload: dict[str, Any]) -> dict[str, Any]:
             by_slot.setdefault((di, t, p), []).append(v)
             by_day_shift.setdefault((t, shift, p), []).append(v)
             by_doc_day.setdefault((di, t), []).append(v)
+
+        for t in days:
+            cap = max(0, int(day_counts[t].get("roomCount", room_count)))
+            locked_rooms = sum(count for shift, count in locked_count[t].items() if shift in room_shifts)
+            for period in PERIODS:
+                room_vars = [
+                    v for (di, day, p, shift), v in x.items()
+                    if day == t and p == period and shift in room_shifts
+                ]
+                if room_vars:
+                    m.Add(sum(room_vars) <= max(0, cap - (locked_rooms if period == FM else 0)))
 
         # Högst ett pass per läkare och halvdag; högst ett jourpass per läkare och dygn
         for vs in by_slot.values():
@@ -489,6 +512,8 @@ def solve(payload: dict[str, Any]) -> dict[str, Any]:
         # Är något krav ouppfyllt när tiden tagit slut får solvern en längre tid och
         # fortsätter från föregående lösning. Efter några försök antar vi att kravet
         # verkligen inte går att uppfylla (t.ex. för många lediga) och varnar istället.
+        solver.parameters.num_search_workers = max(1, workers)
+        solver.parameters.random_seed = 0
         slack_vars = ([s for _, _, s in short_jour] + [s for _, s, _ in short_meeting]
                       + [s for _, _, s, _ in short_quota] + [ov for _, ov in over_max]
                       + [s for _, _, s, _ in short_staff])
@@ -542,6 +567,22 @@ def solve(payload: dict[str, Any]) -> dict[str, Any]:
             if short:
                 warnings.append({"date": date_strs[t], "type": "INFO",
                                  "message": f"Behov av {shift} ej fyllt: {need - short}/{need}."})
+                if shift in room_shifts:
+                    cap = max(0, int(day_counts[t].get("roomCount", room_count)))
+                    for period in PERIODS:
+                        assigned_rooms = sum(
+                            1 for di, day, assigned_period, assigned_shift in win_chosen
+                            if day == t and assigned_period == period and assigned_shift in room_shifts
+                        )
+                        locked_rooms = sum(count for locked_shift, count in locked_count[t].items()
+                                           if locked_shift in room_shifts) if period == FM else 0
+                        if assigned_rooms + locked_rooms >= cap:
+                            warnings.append({
+                                "date": date_strs[t],
+                                "type": "INFO",
+                                "message": f"Rum saknas för {shift} under {period}; kapaciteten är {cap} rum.",
+                            })
+                            break
         texts = {"total": "läkare bemannade (min totalt)", "spec": "specialister bemannade",
                  "late": "läkare kvar fram till 17:00", "speclate": "specialister kvar fram till 17:00"}
         for t, kind, s, need in short_staff:

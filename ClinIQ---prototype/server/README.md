@@ -24,7 +24,7 @@ sessionsbaserade lagringen i frontend-prototypen. Datamodellen i
 
 4. **Skapa tabellerna:**
    ```bash
-   npx prisma migrate dev --name init
+   npx prisma migrate deploy
    ```
 
 5. **Fyll databasen med testdata** (motsvarande dagens `mockData.ts`):
@@ -51,7 +51,7 @@ skapa ett molnkonto än):
 docker compose up -d
 cp .env.example .env
 # Avkommentera DATABASE_URL-raden för Docker i .env, kommentera bort Neon-raden
-npx prisma migrate dev --name init
+npx prisma migrate deploy
 npm run seed
 npm run dev
 ```
@@ -61,6 +61,8 @@ Docker-ikonen visar att den faktiskt körs, inte bara är installerad).
 
 ## Endpoints (urval)
 
+- `GET/POST /api/clinics` (lista eller skapa vårdcentral)
+- Övriga `/api/*`-anrop kräver `clinicId` som query-parameter eller i JSON-body.
 - `GET/POST/PUT/DELETE /api/doctors`
 - `GET/POST /api/leave-requests`, `PATCH /api/leave-requests/:id/status`
 - `GET/PUT /api/staffing-config`, plus `/recurring-tasks` och `/deviations`
@@ -85,6 +87,10 @@ sparar ändringar automatiskt:
   själv och sparas första gången den startar (`seed` skapar dem inte längre).
 - Är databasen helt tom startar appen ändå och sparar standardvärden. Läkare får du via
   `npm run seed` eller "Hantera läkare" i appen.
+- Migreringen skapar "Vårdcentral 1" och flyttar befintliga läkare, ledigheter, dagskrav,
+  bemanningsregler och schema dit. Övriga vårdcentraler skapas i appen; deras data hålls
+  separerade. Vårdcentralens antal rum och vilka passtyp som kräver rum sparas i reglerna.
+- `npm run seed` återställer endast demovårdcentralen; andra vårdcentraler lämnas orörda.
 - Nås inte servern visar appen ett felmeddelande med "Försök igen" – eller "Fortsätt i
   demoläge" (mockdata, ingenting sparas). Misslyckas ett sparande mitt i ett arbete visas en
   röd ruta längst ned till höger.
@@ -92,12 +98,22 @@ sparar ändringar automatiskt:
 - Läkarinloggningen är fortfarande en prototyp: den loggar in som "Anna Andersson" om hon
   finns, annars första specialisten.
 
+## Migrera en befintlig databas
+
+Ta en backup först. För en äldre databas utan migrationer i versionshantering, markera
+den gamla modellen som baslinje innan `npx prisma migrate deploy`:
+`npx prisma migrate resolve --applied 20261202000000_init`. Detta förutsätter att tabellerna
+matchar den gamla Prisma-modellen; den nya migreringen flyttar sedan deras data till
+"Vårdcentral 1".
+
 ## Vad som INTE är gjort än
 
 - **Ingen autentisering.** `/api/*` är helt öppet – innan en skarp pilot med riktig personaldata
   behövs inloggning, en riktig användartabell (finns i schemat men används inte av appen än)
   och sannolikt ett PUB-avtal med den som driftar servern/databasen. Lösenordet för att öppna
   appen ligger fortfarande i klartext i `App.tsx`.
+- API:et isolerar data efter `clinicId`, men det är inte en ersättning för autentisering och
+  behörighetskontroll; lägg inte känsliga produktionsdata i en öppen driftsmiljö.
 - **Ingen versionering/konfliktkontroll:** om två admins ändrar samma sak samtidigt vinner den
   som sparar sist.
 - **Schemat räknas fram i optimeringstjänsten (`solver/`) eller i webbläsaren – inte på servern.**

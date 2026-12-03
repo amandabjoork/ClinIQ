@@ -43,7 +43,8 @@ vilodagar och admin-önskemål förs över mellan fönstren, så rättvisan gäl
 **Aldrig brutet (hårda regler):** högst ett pass per läkare och halvdag · bara pass man
 har kompetens för · ingen under godkänd ledighet (hel- eller delvis) · ingen utanför sin
 arbetstid (t.ex. slutar 12 på fredagar => inga eftermiddagspass) · låsta återkommande
-uppgifter ligger fast (med reserv 1/2 och "inställd") · max ett jourpass per läkare och dygn.
+uppgifter ligger fast (med reserv 1/2 och "inställd") · max ett jourpass per läkare och dygn
+· samtidiga rumskrävande pass får inte överstiga klinikens tillgängliga rum.
 
 **Så långt det går, annars en varning:** rätt antal jour (FM/EM) · ägarmöte · dagens krav
 per passtyp (BVC, SÄBO, OM, Admin, Mottagning) · minimum läkare/specialister/sena ·
@@ -62,6 +63,9 @@ på fredagar") uppfylls och fördelas jämnt · ledig tid fylls med Mottagning.
   oavsett ordinarie schema (som förut).
 - **Extra Mottagning:** kraven är minimum. Ledig arbetstid fylls med Mottagning så att ingen
   står oanvänd. Stäng av med `fillIdleWithMottagning: false` i `options`.
+- **Rum:** varje klinik anger antal tillgängliga rum och vilka passtyp som kräver rum.
+  Begränsningen gäller samtidigt per halvdag; om rummen inte räcker blir passbehovet
+  ofyllt och solvern ger en varning.
 - En återkommande uppgift där *ingen* är utpekad (`UNASSIGNED`) låses inte; behovet fylls
   av optimeraren om kvoten kräver det.
 - Samma indata ger **samma schema** varje gång (deterministisk sökning).
